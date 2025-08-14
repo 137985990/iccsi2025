@@ -1,0 +1,239 @@
+{
+  "summary_type": "generation",
+  "algorithm": "multi_tsautoencoder",
+  "timestamp": "20250810_171324",
+  "results": {
+    "multi_tsautoencoder": {
+      "EEG_1": {
+        "epoch_0": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250810_171913"
+        },
+        "epoch_10": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250810_181615"
+        },
+        "epoch_20": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250810_191313"
+        },
+        "epoch_30": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250810_201004"
+        },
+        "epoch_40": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250810_210657"
+        },
+        "epoch_50": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250810_220450"
+        },
+        "epoch_60": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250810_230404"
+        },
+        "epoch_70": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250810_235420"
+        },
+        "epoch_80": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_004029"
+        },
+        "epoch_90": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_011743"
+        }
+      },
+      "EEG_5": {
+        "epoch_0": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_015450"
+        },
+        "epoch_10": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_023153"
+        },
+        "epoch_20": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_030901"
+        },
+        "epoch_30": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_034611"
+        },
+        "epoch_40": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_042325"
+        },
+        "epoch_50": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_050044"
+        },
+        "epoch_60": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_053754"
+        },
+        "epoch_70": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_061516"
+        },
+        "epoch_80": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_065231"
+        },
+        "epoch_90": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_072949"
+        }
+      }
+    }
+  },
+  "metadata": {
+    "total_algorithms": 0,
+    "completed_algorithms": 0,
+    "total_datasets": 0,
+    "start_time": "20250810_171324"
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "summary_type": "generation",
+  "algorithm": "multi_itransformer",
+  "timestamp": "20250811_170315",
+  "results": {
+    "multi_itransformer": {
+      "EEG_1": {
+        "epoch_0": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_170441"
+        },
+        "epoch_10": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_171912"
+        },
+        "epoch_20": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_173530"
+        },
+        "epoch_30": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_180713"
+        },
+        "epoch_40": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_183645"
+        },
+        "epoch_50": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_185051"
+        },
+        "epoch_60": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_190539"
+        },
+        "epoch_70": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250811_192005"
+        }
+      }
+    }
+  },
+  "metadata": {
+    "total_algorithms": 0,
+    "completed_algorithms": 0,
+    "total_datasets": 0,
+    "start_time": "20250811_170315"
+  }
+}

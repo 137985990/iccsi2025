@@ -1,0 +1,12 @@
+{
+  "summary_type": "classification",
+  "algorithm": "multi_timemixer",
+  "timestamp": "20250810_163653",
+  "results": {},
+  "metadata": {
+    "total_algorithms": 0,
+    "completed_algorithms": 0,
+    "total_datasets": 0,
+    "start_time": "20250810_163653"
+  }
+}

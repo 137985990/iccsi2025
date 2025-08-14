@@ -1,0 +1,300 @@
+# 多通道RGAN算法配置文件
+# 为每个EEG和Eye通道训练独立的生成器
+
+# ===== 运行模式配置 =====
+# 可选模式: "train" 或 "test" 或 "train_and_test"
+run_mode: "train_and_test"  # 训练完成后自动进行测试评估
+
+# 测试模式配置
+test_config:
+  # 要测试的算法 (留空则测试所有已训练的算法)
+  test_algorithms: ["multi_rgan"]  # 测试刚训练完的算法
+  # 模型检查点路径
+  checkpoint_dir: "checkpoints"
+  # 是否生成测试报告
+  generate_report: true
+  # 测试数据集
+  test_datasets: ["FM", "OD"]
+  
+  # 测试时使用完整评估
+  use_full_evaluation: true  # 测试时启用所有评估指标
+
+# ===== 算法选择配置 =====
+# 只运行多通道算法
+algorithms_to_run: [
+  "multi_itransformer", "multi_timemixer", "multi_rgan", "multi_tsautoencoder"
+]
+
+# ===== 数据集配置 =====
+# 数据集模态配置（用于数据加载器）
+dataset_modalities:
+  FM:
+    have: ['acc_x', 'acc_y', 'acc_z', 'ppg', 'gsr', 'hr', 'skt', 'alpha_tp9']  # 公共特征 + EEG特征
+    need: ['distance_to_eye_center']  # 需要补全的EEG特征
+  OD:
+    have: ['distance_to_eye_center', 'acc_x', 'acc_y', 'acc_z', 'gsr', 'hr', 'skt', 'ppg']  # 公共特征 + Eye特征
+    need: ['alpha_tp9']  # 需要补全的EEG特征
+# 公共特征配置
+common_modalities: ['acc_x', 'acc_y', 'acc_z', 'ppg', 'gsr', 'hr', 'skt']  # 公共特征列表
+
+# 数据文件配置
+data_files:
+  train: ["fm_train.csv", "od_train.csv"]
+  val: ["fm_val.csv", "od_val.csv"]
+  test: ["fm_test.csv", "od_test.csv"]
+
+# 数据加载参数
+window_size: 320  # 滑动窗口大小
+sampling_rate: 32   # 采样率，确保时间步长为320
+step_size: 96      # 步长
+
+datasets:
+    FM:
+      enc_in: 7                  # 输入7个公共特征C 
+      c_out: 5                   # 输出5个EEG特征H
+    OD:
+      enc_in: 7                  # 输入7个公共特征C
+      c_out: 3                   # 输出3个Eye特征H
+  # ...existing code...
+      enc_in: 7                  # 输入7个公共特征C
+      c_out: 8                   # 输出8个特征H(5EEG+3Eye)
+
+# ===== 多通道算法配置 =====
+# 所有算法的通用多通道配置
+multi_channel_config:
+  # 多通道训练配置
+  train_channels_separately: true  # 是否分别训练每个通道
+  channel_training_order: "sequential"  # sequential 或 parallel
+  epochs_per_channel: 100 # 恢复100个epoch正常训练
+  
+  # 早停优化
+  early_stopping_patience: 20  # 分类阶段早停耐心
+  min_delta: 0.001  # 设置最小改进阈值
+  
+  # 通道特定配置 - 只训练2个通道
+  eeg_channels:
+    alpha_tp9:
+      target_feature: "alpha_tp9"  # FM数据集中的EEG特征
+      learning_rate_multiplier: 1.2  # 稍微提高学习率
+      early_stopping_patience: 10
+  
+  eye_channels:
+    distance_to_eye_center:
+      target_feature: "distance_to_eye_center"
+      learning_rate_multiplier: 1.2
+      early_stopping_patience: 10
+
+# ===== 多通道算法配置 =====
+# Multi-iTransformer配置
+multi_itransformer:
+  model_name: MultiChannelITransformer
+  seq_len: 320
+  pred_len: 320
+  enc_in: 7  # 输入7个公共特征
+  
+  # Transformer特定参数
+  d_model: 128
+  n_heads: 8
+  e_layers: 2
+  d_layers: 1
+  d_ff: 256
+  dropout: 0.1
+  
+  # 通道配置 - 只训练2个通道
+  eeg_channels:
+    EEG_1:
+      target_feature: "alpha_tp9"
+
+  eye_channels:
+    Eye_1:
+      target_feature: "distance_to_eye_center"
+  
+  # 训练参数
+  learning_rate: 0.0001
+
+# Multi-TimeMixer配置
+multi_timemixer:
+  model_name: MultiChannelTimeMixer
+  seq_len: 320
+  pred_len: 320
+  enc_in: 7  # 输入7个公共特征
+  
+  # TimeMixer特定参数
+  d_model: 128
+  d_ff: 256
+  n_heads: 8
+  e_layers: 2
+  dropout: 0.1
+  
+  # 通道配置 - 只训练2个通道
+  eeg_channels:
+    EEG_1:
+      target_feature: "alpha_tp9"
+  
+  eye_channels:
+    Eye_1:
+      target_feature: "distance_to_eye_center"
+  
+  # 训练参数
+  learning_rate: 0.0001
+
+# Multi-TSAutoEncoder配置
+multi_tsautoencoder:
+  model_name: MultiChannelTSAutoEncoder
+  seq_len: 320
+  pred_len: 320
+  enc_in: 7  # 输入7个公共特征
+  
+  # AutoEncoder特定参数
+  d_model: 128
+  n_layers: 3
+  dropout: 0.1
+  
+  # 通道配置 - 统一使用EEG_1, EEG_2等格式与其他算法保持一致 - 只训练2个通道
+  eeg_channels:
+    EEG_1:
+      target_feature: "alpha_tp9"
+  
+  eye_channels:
+    Eye_1:
+      target_feature: "distance_to_eye_center"
+  
+  # 训练参数
+  learning_rate: 0.0001
+
+# Multi-RGAN配置 (增强版)
+multi_rgan:
+  model_name: MultiChannelMultiRGAN
+  seq_len: 320
+  
+  # Multi-RGAN特定配置
+  rgan_hidden_dim: 128
+  rgan_num_layers: 2
+  noise_dim: 10
+  dropout: 0.3
+  
+  # 多生成器架构 - 只训练2个通道
+  num_generators: 2  # 2个独立生成器 (1 EEG + 1 Eye)
+  generator_ensemble: true
+  
+  # GAN训练参数
+  generator_lr: 0.0002
+  discriminator_lr: 0.0002
+  beta1: 0.5
+  beta2: 0.999
+  
+  # 训练策略
+  d_steps: 1
+  g_steps: 1
+  
+  # 损失权重
+  adversarial_weight: 1.0
+  reconstruction_weight: 10.0
+  diversity_weight: 0.1  # 多样性损失权重
+
+# ===== 训练配置 =====
+training:
+  batch_size: 32  # 增加批次大小以提高GPU利用率
+  max_epochs: 100  # 恢复100个epoch正常训练
+  early_stopping_patience: 20  # 分类阶段早停耐心20
+  validation_split: 0.2
+  
+  # GPU优化配置
+  use_gpu: true
+  gpu_memory_fraction: 0.8  # 使用80%的GPU内存
+  mixed_precision: true  # 使用混合精度训练加速
+  
+  # 数据加载优化
+  num_workers: 4  # 增加数据加载工作进程
+  pin_memory: true  # 固定内存以加速GPU传输
+  
+  # 学习率调度
+  use_lr_scheduler: true
+  lr_scheduler_type: "reduce_on_plateau"
+  lr_scheduler_patience: 5
+  lr_scheduler_factor: 0.5
+  
+  # 模型保存
+  save_best_model: true
+  save_checkpoints: true
+  checkpoint_interval: 10
+  
+  # 训练优化
+  gradient_clip_val: 1.0  # 梯度裁剪防止梯度爆炸
+  accumulate_grad_batches: 2  # 梯度累积模拟更大批次
+
+# 生成器训练配置
+generation_epochs: 100  # 生成器训练100轮，无早停
+classification_epochs: 100  # 分类器训练100轮，有早停耐心20
+
+# ===== 评估配置 =====
+evaluation:
+  # 训练时评估配置
+  training_evaluation:
+    enabled: false  # 训练时禁用详细评估，只保留基本损失监控
+    metrics: ["mse"]  # 训练时只计算基本MSE损失
+    evaluation_interval: 50  # 如果启用，仅每50个epoch评估一次
+  
+  # 测试时评估配置
+  test_evaluation:
+    enabled: true  # 测试时启用完整评估
+    metrics:
+      - "mse"
+      - "mae" 
+      - "pearson_correlation"
+      - "dtw_distance"
+      - "wasserstein_distance"
+    compute_dtw: true  # 测试时计算DTW
+    compute_wasserstein: true  # 测试时计算Wasserstein
+  
+  # 实时评估（训练过程中）
+  real_time_evaluation: false  # 完全禁用训练时的实时评估
+  evaluation_interval: 5  # 设置极大值，基本不评估
+  
+  # 快速模式配置（仅用于训练时的基本监控）
+  fast_mode: true  # 启用快速评估模式
+  compute_dtw: false  # 训练时跳过耗时的DTW计算
+  compute_wasserstein: false  # 训练时跳过耗时的Wasserstein计算
+  dtw_max_samples: 20  # DTW计算时最大采样数
+  dtw_downsample: 4  # DTW计算时的下采样率
+  wasserstein_max_samples: 100  # Wasserstein计算时最大采样数
+  
+  # 通道级别评估
+  evaluate_channels_separately: true
+  compare_with_joint_model: false  # 是否与联合模型对比
+
+# ===== 日志配置 =====
+logging:
+  level: WARNING  # 减少日志详细程度，只显示警告和错误
+  save_to_file: true
+  log_dir: "logs/multi_channel"  # 基础日志目录
+  
+  # 各算法独立日志目录
+  algorithm_logs:
+    # 多通道算法
+    multi_itransformer: "logs/multi_channel/multi_itransformer"
+    multi_timemixer: "logs/multi_channel/multi_timemixer"
+    multi_rgan: "logs/multi_channel/multi_rgan"
+    multi_tsautoencoder: "logs/multi_channel/multi_tsautoencoder"
+  
+  # 通道级别日志
+  separate_channel_logs: true
+  tensorboard_logging: true
+  
+  # 日志文件命名格式
+  log_filename_format: "{algorithm}_{timestamp}.log"
+  tensorboard_dir_format: "logs/tensorboard/{algorithm}"
+
+# ===== 实验配置 =====
+experiment:
+  name: "multi_channel_rgan_experiment"
+  description: "为每个EEG和Eye通道训练独立的生成器"
+  
+  # 对比实验
+  compare_with_single_model: true
+  single_model_config: "config.yaml"  # 原始单模型配置文件
+  
+  # 结果分析
+  analyze_channel_independence: true
+  analyze_cross_channel_correlation: true
+  generate_comparison_plots: true
