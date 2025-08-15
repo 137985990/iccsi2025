@@ -1,0 +1,149 @@
+{
+  "summary_type": "generation",
+  "algorithm": "multi_timemixer",
+  "timestamp": "20250814_204437",
+  "results": {
+    "multi_timemixer": {
+      "EEG_1": {
+        "epoch_0": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_204726"
+        },
+        "epoch_10": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_211539"
+        },
+        "epoch_20": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_213102"
+        },
+        "epoch_30": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_214042"
+        },
+        "epoch_40": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_215432"
+        },
+        "epoch_50": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_220834"
+        },
+        "epoch_60": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_222021"
+        },
+        "epoch_70": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_223553"
+        },
+        "epoch_80": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_225035"
+        },
+        "epoch_90": {
+          "metrics": {
+            "MSE": 0.0,
+            "MAE": 0.0,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_230018"
+        }
+      },
+      "C_to_EEG_Average": {
+        "final_metrics": {
+          "MSE": 0.3113990792371333,
+          "MAE": 0.3917342250496149,
+          "Pearson_r": 0.0,
+          "DTW": 0.0,
+          "Wasserstein": 0.0,
+          "Inference_Time_ms": 0.0
+        },
+        "timestamp": "20250814_230926"
+      },
+      "C_to_EEG_Only": {
+        "final_metrics": {
+          "MSE": 0.3113990792371333,
+          "MAE": 0.3917342250496149,
+          "Pearson_r": 0.0,
+          "DTW": 0.0,
+          "Wasserstein": 0.0,
+          "Inference_Time_ms": 0.0
+        },
+        "timestamp": "20250814_230926"
+      }
+    }
+  },
+  "metadata": {
+    "total_algorithms": 0,
+    "completed_algorithms": 0,
+    "total_datasets": 0,
+    "start_time": "20250814_204437"
+  }
+}

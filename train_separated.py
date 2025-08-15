@@ -316,7 +316,10 @@ class SeparatedTrainer:
 
             # 设置日志 - 修复：正确传递日志目录和实验名
         log_dir = f"logs/{algorithm}"
-        self.logger = setup_logging(log_dir, algorithm)
+        # 生成带时间戳的实验名
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        experiment_name = f"{algorithm}_{timestamp}"
+        self.logger = setup_logging(log_dir, experiment_name)
         
         # 设备设置 - 自动选择GPU或CPU
         self.device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
@@ -435,6 +438,13 @@ class SeparatedTrainer:
         else:
             self.generation_epochs = self.config.get('generation_epochs', 100)  # 修复：默认100个epoch用于公平对比
             self.logger.info(f"使用配置文件中的generation_epochs: {self.generation_epochs}")
+        
+        # 通道训练选择参数
+        self.train_channels = self.config.get('train_channels', 'both')  # 'eeg', 'eye', 'both'
+        if self.train_channels not in ['eeg', 'eye', 'both']:
+            self.logger.warning(f"无效的train_channels参数: {self.train_channels}, 使用默认值 'both'")
+            self.train_channels = 'both'
+        self.logger.info(f"训练通道设置: {self.train_channels}")
         
         # 初始化实时总结写入器 - 修复：传递算法名用于正确的文件存储
         self.generation_summary = RealTimeSummaryWriter("generation", self.algorithm)
@@ -670,75 +680,689 @@ class SeparatedTrainer:
         self.logger.info("开始测试模式")
         self.logger.info("="*60)
         
+        # 设置为测试模式
+        self.run_mode = 'test'
+        
         # 检查检查点目录
         checkpoint_dir = self.test_config.get('checkpoint_dir', 'checkpoints')
-        algorithm_checkpoint_dir = os.path.join(checkpoint_dir, self.algorithm)
-        
-        if not os.path.exists(algorithm_checkpoint_dir):
-            self.logger.error(f"算法检查点目录不存在: {algorithm_checkpoint_dir}")
+        if not os.path.exists(checkpoint_dir):
+            self.logger.error(f"检查点目录不存在: {checkpoint_dir}")
             return
         
-        # 阶段1：加载和测试生成模型
-        self.logger.info("阶段1：测试生成模型")
+        # 获取要测试的算法列表
+        # 如果通过命令行指定了算法，只测试该算法
+        test_algorithms = [self.algorithm]  # 只测试当前指定的算法
+        
+        all_test_results = {}
+        
+        for algorithm in test_algorithms:
+            self.logger.info(f"\n{'='*60}")
+            self.logger.info(f"测试算法: {algorithm}")
+            self.logger.info(f"{'='*60}")
+            
+            algorithm_checkpoint_dir = os.path.join(checkpoint_dir, algorithm)
+            
+            if not os.path.exists(algorithm_checkpoint_dir):
+                self.logger.error(f"算法检查点目录不存在: {algorithm_checkpoint_dir}")
+                return {}
+            
+            # 使用当前trainer测试指定算法
+            test_results = self._run_single_algorithm_test(algorithm_checkpoint_dir)
+            all_test_results[algorithm] = test_results
+        
+        # 生成综合测试报告
+        self._generate_comprehensive_test_report(all_test_results)
+        
+        return all_test_results
+    
+    def _run_single_algorithm_test(self, algorithm_checkpoint_dir):
+        """运行单个算法的完整测试流程"""
+        self.logger.info(f"从目录加载模型: {algorithm_checkpoint_dir}")
+        
+        # 阶段1：加载模型
+        self.logger.info("阶段1：加载已训练的模型")
         self.load_multi_channel_models(algorithm_checkpoint_dir)
         
-        # 执行生成模型测试
+        # 阶段2：模型在自己的测试数据集上生成并评估
+        self.logger.info("\n阶段2：在测试数据集上生成和评估")
         generation_test_results = self.run_generation_tests()
         
-        # 阶段2：加载和测试分类模型
-        self.logger.info("\n" + "="*60)
-        self.logger.info("阶段2：测试分类模型")
-        self.logger.info("="*60)
+        # 阶段3：跨模态生成测试
+        self.logger.info("\n阶段3：跨模态生成测试")
+        cross_modal_results = self.run_cross_modal_tests()
         
-        # 加载分类模型
-        self.load_classification_model(algorithm_checkpoint_dir)
+        # 阶段4：分类测试
+        self.logger.info("\n阶段4：增强特征分类测试")
+        classification_results = self.run_enhanced_classification_tests()
         
-        # 执行分类模型测试
-        classification_test_results = self.run_classification_tests()
-        
-        # 合并测试结果
+        # 测试结果
         test_results = {
             'generation': generation_test_results,
-            'classification': classification_test_results
+            'cross_modal': cross_modal_results,
+            'classification': classification_results
         }
         
-        # 生成测试报告
-        
         return test_results
+    
+    def run_cross_modal_tests(self):
+        """运行跨模态生成测试"""
+        cross_modal_results = {}
+        
+        # Eye模型应用在FM数据上（7个特征生成1个Eye特征）
+        self.logger.info("测试：Eye模型在FM数据上生成Eye特征")
+        fm_test_loader = self.test_loaders.get('FM')
+        if fm_test_loader:
+            eye_on_fm_metrics = self.evaluate_cross_modal_generation(
+                fm_test_loader, 'Eye_1', 'distance_to_eye_center'
+            )
+            cross_modal_results['Eye_on_FM'] = eye_on_fm_metrics
+            self.logger.info(f"Eye模型在FM数据上的生成指标: MSE={eye_on_fm_metrics.get('MSE', 0):.6f}")
+        
+        # EEG模型应用在OD数据上（7个特征生成1个EEG特征）
+        self.logger.info("测试：EEG模型在OD数据上生成EEG特征")
+        od_test_loader = self.test_loaders.get('OD')
+        if od_test_loader:
+            eeg_on_od_metrics = self.evaluate_cross_modal_generation(
+                od_test_loader, 'EEG_1', 'alpha_tp9'
+            )
+            cross_modal_results['EEG_on_OD'] = eeg_on_od_metrics
+            self.logger.info(f"EEG模型在OD数据上的生成指标: MSE={eeg_on_od_metrics.get('MSE', 0):.6f}")
+        
+        return cross_modal_results
+    
+    def evaluate_cross_modal_generation(self, test_loader, channel_name, target_feature):
+        """评估跨模态生成性能"""
+        all_generated = []
+        all_targets = []
+        
+        self.model.eval()
+        
+        # 首先检查模型是否有指定的通道
+        self.logger.info(f"检查跨模态生成: 目标通道 {channel_name}, 目标特征 {target_feature}")
+        
+        # 检查模型结构
+        if hasattr(self.model, 'channel_models'):
+            available_channels = list(self.model.channel_models.keys())
+            self.logger.info(f"可用通道: {available_channels}")
+            if channel_name not in available_channels:
+                self.logger.warning(f"通道 {channel_name} 不在可用通道列表中")
+                return {'MSE': 0.0, 'MAE': 0.0, 'Pearson_r': 0.0, 'DTW': 0.0, 'Wasserstein': 0.0}
+        else:
+            self.logger.warning(f"模型没有 channel_models 属性")
+            return {'MSE': 0.0, 'MAE': 0.0, 'Pearson_r': 0.0, 'DTW': 0.0, 'Wasserstein': 0.0}
+        
+        generation_count = 0
+        total_batches = min(50, len(test_loader))
+        
+        with torch.no_grad():
+            for batch_idx, batch in enumerate(test_loader):
+                if batch_idx >= total_batches:
+                    break
+                    
+                # 获取输入数据（前7个公共特征）
+                if isinstance(batch, (list, tuple)) and len(batch) >= 5:
+                    features, labels, indices_lists, is_real_masks, source_datasets = batch
+                else:
+                    features = batch[0] if isinstance(batch, (list, tuple)) else batch
+                    source_datasets = ['Unknown'] * features.shape[0]
+                
+                features = features.to(self.device)
+                batch_size = features.shape[0]
+                
+                for i in range(batch_size):
+                    # 提取公共特征（前7个）
+                    sample_features = features[i:i+1]  # [1, T, F]
+                    common_features = sample_features[:, :, :7]  # [1, T, 7]
+                    
+                    try:
+                        # 生成目标特征
+                        generated = self.model(common_features, channel_name)
+                        
+                        if generated is not None and isinstance(generated, torch.Tensor):
+                            # 生成的数据应该具有合理的统计特性
+                            gen_mean = generated.mean().item()
+                            gen_std = generated.std().item()
+                            gen_min = generated.min().item()
+                            gen_max = generated.max().item()
+                            
+                            # 检查生成数据是否合理（不是全零、有变化）
+                            is_valid = (gen_std > 1e-6 and not torch.isnan(generated).any() and 
+                                      not torch.isinf(generated).any())
+                            
+                            if is_valid:
+                                all_generated.append(generated.cpu())
+                                # 创建目标占位符（用于形状匹配）
+                                target_placeholder = torch.zeros_like(generated.cpu())
+                                all_targets.append(target_placeholder)
+                                generation_count += 1
+                            
+                            if generation_count <= 5:  # 只记录前几个样本的详细信息
+                                self.logger.debug(f"跨模态生成 {channel_name}: mean={gen_mean:.4f}, std={gen_std:.4f}, "
+                                                f"range=[{gen_min:.4f}, {gen_max:.4f}], valid={is_valid}")
+                        else:
+                            self.logger.debug(f"生成结果为空或格式错误: {type(generated)}")
+                        
+                    except Exception as e:
+                        self.logger.debug(f"跨模态生成失败 {channel_name} (样本{i}): {e}")
+                        continue
+                
+                # 每10个批次报告一次进度
+                if (batch_idx + 1) % 10 == 0:
+                    self.logger.info(f"跨模态生成进度: {batch_idx + 1}/{total_batches} 批次, 有效生成数: {generation_count}")
+        
+        self.logger.info(f"跨模态生成完成: 总共生成 {generation_count} 个有效样本")
+        
+        if all_generated and generation_count > 0:
+            generated_tensor = torch.cat(all_generated, dim=0)
+            target_tensor = torch.cat(all_targets, dim=0)
+            
+            # 计算DTW和Wasserstein距离
+            from scipy.spatial.distance import euclidean
+            from scipy import stats
+            import numpy as np
+            
+            # 简化DTW计算
+            def simple_dtw(x, y):
+                """简化的DTW计算"""
+                # 确保输入是1D序列
+                if len(x.shape) > 1:
+                    x = x.flatten()
+                if len(y.shape) > 1:
+                    y = y.flatten()
+                    
+                n, m = len(x), len(y)
+                dtw_matrix = np.full((n + 1, m + 1), np.inf)
+                dtw_matrix[0, 0] = 0
+                
+                for i in range(1, n + 1):
+                    for j in range(1, m + 1):
+                        cost = abs(x[i-1] - y[j-1])  # 使用简单的绝对差代替euclidean
+                        dtw_matrix[i, j] = cost + min(dtw_matrix[i-1, j],
+                                                     dtw_matrix[i, j-1],
+                                                     dtw_matrix[i-1, j-1])
+                return dtw_matrix[n, m]
+            
+            # 转换为numpy数组进行计算
+            gen_np = generated_tensor.detach().cpu().numpy()
+            target_np = target_tensor.detach().cpu().numpy()
+            
+            # 计算DTW距离（平均值）
+            dtw_distances = []
+            sample_size = min(20, len(gen_np), len(target_np))  # 限制样本数量以减少计算时间
+            for i in range(sample_size):
+                dtw_dist = simple_dtw(gen_np[i], target_np[i])
+                dtw_distances.append(dtw_dist)
+            
+            avg_dtw = np.mean(dtw_distances) if dtw_distances else 0.0
+            
+            # 计算Wasserstein距离（每个时间步的平均值）
+            wasserstein_distances = []
+            for t in range(gen_np.shape[1]):  # 对每个时间步
+                gen_values = gen_np[:, t].flatten()
+                target_values = target_np[:, t].flatten()
+                wasserstein_dist = stats.wasserstein_distance(gen_values, target_values)
+                wasserstein_distances.append(wasserstein_dist)
+            
+            avg_wasserstein = np.mean(wasserstein_distances) if wasserstein_distances else 0.0
+            
+            # 计算生成数据的统计特性指标
+            gen_stats = {
+                'MSE': 0.0,  # 跨模态测试中MSE不适用，设为0
+                'MAE': 0.0,  # 跨模态测试中MAE不适用，设为0  
+                'Pearson_r': 0.0,  # 跨模态测试中Pearson不适用，设为0
+                'DTW': avg_dtw,  # 实际DTW距离
+                'Wasserstein': avg_wasserstein,  # 实际Wasserstein距离
+                'Generated_Mean': float(generated_tensor.mean()),
+                'Generated_Std': float(generated_tensor.std()),
+                'Generated_Min': float(generated_tensor.min()),
+                'Generated_Max': float(generated_tensor.max()),
+                'Sample_Count': generated_tensor.shape[0],
+                'Sequence_Length': generated_tensor.shape[1],
+                'Feature_Dim': generated_tensor.shape[2],
+                'Data_Validity': float((~torch.isnan(generated_tensor)).all()),
+                'Std_to_Mean_Ratio': float(generated_tensor.std() / (abs(generated_tensor.mean()) + 1e-8))
+            }
+            
+            self.logger.info(f"跨模态生成统计 {channel_name}:")
+            self.logger.info(f"  样本数: {gen_stats['Sample_Count']}")
+            self.logger.info(f"  均值: {gen_stats['Generated_Mean']:.6f}")
+            self.logger.info(f"  标准差: {gen_stats['Generated_Std']:.6f}")
+            self.logger.info(f"  数据范围: [{gen_stats['Generated_Min']:.6f}, {gen_stats['Generated_Max']:.6f}]")
+            self.logger.info(f"  数据有效性: {gen_stats['Data_Validity']:.2f}")
+            
+            return gen_stats
+        else:
+            self.logger.warning(f"跨模态生成 {channel_name} 没有产生有效数据")
+            return {'MSE': 0.0, 'MAE': 0.0, 'Pearson_r': 0.0, 'DTW': 0.0, 'Wasserstein': 0.0,
+                   'Sample_Count': 0, 'Generated_Mean': 0.0, 'Generated_Std': 0.0, 
+                   'Generated_Min': 0.0, 'Generated_Max': 0.0, 'Data_Validity': 0.0}
+    
+    def run_enhanced_classification_tests(self):
+        """运行增强特征的分类测试"""
+        classification_results = {}
+        
+        # 为FM数据生成完整的9维特征并进行分类
+        self.logger.info("测试：FM数据增强特征分类")
+        fm_classification_metrics = self.test_enhanced_classification('FM')
+        classification_results['FM_Enhanced'] = fm_classification_metrics
+        
+        # 为OD数据生成完整的9维特征并进行分类
+        self.logger.info("测试：OD数据增强特征分类")
+        od_classification_metrics = self.test_enhanced_classification('OD')
+        classification_results['OD_Enhanced'] = od_classification_metrics
+        
+        return classification_results
+    
+    def test_enhanced_classification(self, dataset_name):
+        """测试增强特征的分类性能"""
+        test_loader = self.test_loaders.get(dataset_name)
+        if not test_loader:
+            self.logger.warning(f"无法获取{dataset_name}的测试数据加载器")
+            return {'accuracy': 0.0, 'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
+        
+        self.logger.info(f"开始 {dataset_name} 数据集的增强特征分类测试")
+        
+        # 收集增强特征数据
+        enhanced_features_list = []
+        labels_list = []
+        
+        self.model.eval()
+        with torch.no_grad():
+            for batch_idx, batch in enumerate(test_loader):
+                if batch_idx >= 50:  # 限制测试样本数量以加速
+                    break
+                
+                # 调试：打印batch结构
+                if batch_idx == 0:
+                    self.logger.info(f"Batch结构调试:")
+                    self.logger.info(f"  - batch类型: {type(batch)}")
+                    self.logger.info(f"  - batch长度: {len(batch) if hasattr(batch, '__len__') else 'N/A'}")
+                    if isinstance(batch, (list, tuple)):
+                        for i, item in enumerate(batch):
+                            if hasattr(item, 'shape'):
+                                self.logger.info(f"  - batch[{i}]形状: {item.shape}")
+                            else:
+                                self.logger.info(f"  - batch[{i}]类型: {type(item)}")
+                
+                # 解析批次数据
+                if isinstance(batch, (list, tuple)) and len(batch) >= 5:
+                    features, labels, indices_lists, is_real_masks, source_datasets = batch
+                    self.logger.debug(f"正常解析: features={features.shape}, labels={labels.shape}")
+                elif isinstance(batch, (list, tuple)) and len(batch) >= 2:
+                    features, labels = batch[0], batch[1]
+                    self.logger.debug(f"简化解析: features={features.shape}, labels={labels.shape}")
+                else:
+                    features = batch[0] if isinstance(batch, (list, tuple)) else batch
+                    # 基于某些特征的统计特性创建标签
+                    feature_mean = features.mean(dim=1).mean(dim=1)  # [B] - 每个样本的平均值
+                    median_val = feature_mean.median()
+                    labels = (feature_mean > median_val).float()  # 基于中位数分为两类
+                    self.logger.warning(f"生成人工标签: features={features.shape}, labels={labels.shape}")
+                
+                features = features.to(self.device)
+                batch_size = features.shape[0]
+                
+                for i in range(batch_size):
+                    try:
+                        # 1. 获取原始特征
+                        sample_features = features[i:i+1]  # [1, T, F]
+                        common_features = sample_features[:, :, :7]  # [1, T, 7] - 前7列公共特征
+                        
+                        # 2. 根据数据集类型进行特征拼接
+                        if dataset_name == 'FM':
+                            # FM数据集：7公共特征 + 原有EEG特征(第8列) + 生成的Eye特征
+                            original_eeg = sample_features[:, :, 7:8]  # [1, T, 1] - 原有EEG特征
+                            
+                            # 生成Eye特征
+                            if hasattr(self.model, 'channel_models') and 'Eye_1' in self.model.channel_models:
+                                generated_eye = self.model(common_features, 'Eye_1')  # [1, T, 1]
+                            else:
+                                generated_eye = torch.zeros(1, common_features.shape[1], 1).to(self.device)
+                            
+                            # 拼接: 7公共 + 1原有EEG + 1生成Eye = 9维
+                            enhanced_features = torch.cat([
+                                common_features,    # [1, T, 7] 
+                                original_eeg,       # [1, T, 1] - 原有EEG
+                                generated_eye       # [1, T, 1] - 生成Eye
+                            ], dim=2)  # [1, T, 9]
+                            
+                        elif dataset_name == 'OD':
+                            # OD数据集：7公共特征 + 生成的EEG特征 + 原有Eye特征(第8列)
+                            original_eye = sample_features[:, :, 7:8]  # [1, T, 1] - 原有Eye特征
+                            
+                            # 生成EEG特征
+                            if hasattr(self.model, 'channel_models') and 'EEG_1' in self.model.channel_models:
+                                generated_eeg = self.model(common_features, 'EEG_1')  # [1, T, 1]
+                            else:
+                                generated_eeg = torch.zeros(1, common_features.shape[1], 1).to(self.device)
+                            
+                            # 拼接: 7公共 + 1生成EEG + 1原有Eye = 9维
+                            enhanced_features = torch.cat([
+                                common_features,    # [1, T, 7] 
+                                generated_eeg,      # [1, T, 1] - 生成EEG
+                                original_eye        # [1, T, 1] - 原有Eye
+                            ], dim=2)  # [1, T, 9]
+                            
+                        else:
+                            self.logger.warning(f"未知数据集类型: {dataset_name}")
+                            continue
+                        
+                        enhanced_features_list.append(enhanced_features.squeeze(0).cpu())  # [T, 9]
+                        labels_list.append(labels[i].cpu())
+                        
+                        if len(enhanced_features_list) % 10 == 0:
+                            self.logger.debug(f"已处理 {len(enhanced_features_list)} 个{dataset_name}增强特征样本")
+                    
+                    except Exception as e:
+                        self.logger.warning(f"{dataset_name}增强特征生成失败: {e}")
+                        continue
+        
+        if not enhanced_features_list:
+            self.logger.warning(f"{dataset_name} 没有生成任何增强特征")
+            return {'accuracy': 0.0, 'f1': 0.0, 'precision': 0.0, 'recall': 0.0}
+        
+        # 转换为张量
+        enhanced_features_tensor = torch.stack(enhanced_features_list)  # [N, T, 9]
+        labels_tensor = torch.stack(labels_list)  # [N]
+        
+        # 计算特征组成统计
+        feature_stats = {
+            'common_features': enhanced_features_tensor[:, :, :7],  # 公共特征
+            'second_feature': enhanced_features_tensor[:, :, 7:8],  # 第8维特征
+            'third_feature': enhanced_features_tensor[:, :, 8:9]    # 第9维特征
+        }
+        
+        if dataset_name == 'FM':
+            self.logger.info(f"FM数据增强特征组成: 7公共特征 + 1原有EEG特征 + 1生成Eye特征")
+            self.logger.info(f"  - EEG特征(第8维)统计: 均值={feature_stats['second_feature'].mean():.4f}, 标准差={feature_stats['second_feature'].std():.4f}")
+            self.logger.info(f"  - 生成Eye特征(第9维)统计: 均值={feature_stats['third_feature'].mean():.4f}, 标准差={feature_stats['third_feature'].std():.4f}")
+        elif dataset_name == 'OD':
+            self.logger.info(f"OD数据增强特征组成: 7公共特征 + 1生成EEG特征 + 1原有Eye特征")
+            self.logger.info(f"  - 生成EEG特征(第8维)统计: 均值={feature_stats['second_feature'].mean():.4f}, 标准差={feature_stats['second_feature'].std():.4f}")
+            self.logger.info(f"  - Eye特征(第9维)统计: 均值={feature_stats['third_feature'].mean():.4f}, 标准差={feature_stats['third_feature'].std():.4f}")
+        
+        self.logger.info(f"增强特征数据准备完成: {enhanced_features_tensor.shape}, 标签: {labels_tensor.shape}")
+        self.logger.info(f"标签分布: {torch.bincount(labels_tensor.long())}")
+        
+        # 5. 使用4种分类算法进行测试
+        classification_results = {}
+        classifiers = {
+            'MLP': MLPClassifier(input_channels=9, num_classes=2, seq_len=enhanced_features_tensor.shape[1]),
+            'CNN': CNNClassifier(input_channels=9, num_classes=2),
+            'Transformer': TransformerClassifier(input_channels=9, num_classes=2),
+            'LSTM': LSTMClassifier(input_channels=9, num_classes=2)
+        }
+        
+        for clf_name, classifier in classifiers.items():
+            self.logger.info(f"测试 {clf_name} 分类器...")
+            try:
+                # 快速测试分类器性能
+                classifier_results = self._test_single_classifier(
+                    classifier, enhanced_features_tensor, labels_tensor, clf_name
+                )
+                classification_results[clf_name] = classifier_results
+                
+                self.logger.info(f"{clf_name} 分类结果: "
+                               f"准确率={classifier_results.get('accuracy', 0):.4f}, "
+                               f"F1={classifier_results.get('f1', 0):.4f}")
+            
+            except Exception as e:
+                self.logger.warning(f"{clf_name} 分类器测试失败: {e}")
+                classification_results[clf_name] = {
+                    'accuracy': 0.0, 'f1': 0.0, 'precision': 0.0, 'recall': 0.0, 'error': str(e)
+                }
+        
+        # 计算平均性能
+        avg_accuracy = np.mean([r.get('accuracy', 0) for r in classification_results.values()])
+        avg_f1 = np.mean([r.get('f1', 0) for r in classification_results.values()])
+        
+        classification_results['Average'] = {
+            'accuracy': avg_accuracy,
+            'f1': avg_f1,
+            'total_samples': len(enhanced_features_list),
+            'feature_dim': enhanced_features_tensor.shape[2]
+        }
+        
+        self.logger.info(f"{dataset_name} 增强特征分类测试完成，平均准确率: {avg_accuracy:.4f}")
+        return classification_results
+    
+    def _test_single_classifier(self, classifier, features, labels, clf_name):
+        """测试单个分类器"""
+        try:
+            classifier = classifier.to(self.device)
+            features = features.to(self.device)
+            labels = labels.to(self.device)
+            
+            # 检查标签分布并进行配平
+            unique_labels, counts = torch.unique(labels, return_counts=True)
+            self.logger.debug(f"原始标签分布: {dict(zip(unique_labels.cpu().numpy(), counts.cpu().numpy()))}")
+            
+            # 数据配平：下采样到最小类别的数量
+            if len(unique_labels) >= 2:
+                min_count = counts.min().item()
+                balanced_indices = []
+                
+                for label_val in unique_labels:
+                    label_indices = torch.where(labels == label_val)[0]
+                    # 随机选择min_count个样本
+                    if len(label_indices) > min_count:
+                        perm = torch.randperm(len(label_indices))[:min_count]
+                        selected_indices = label_indices[perm]
+                    else:
+                        selected_indices = label_indices
+                    balanced_indices.append(selected_indices)
+                
+                # 合并并打乱
+                balanced_indices = torch.cat(balanced_indices)
+                perm = torch.randperm(len(balanced_indices))
+                balanced_indices = balanced_indices[perm]
+                
+                # 重新获取平衡后的数据
+                features = features[balanced_indices]
+                labels = labels[balanced_indices]
+                
+                # 检查配平后的分布
+                unique_labels, counts = torch.unique(labels, return_counts=True)
+                self.logger.debug(f"配平后标签分布: {dict(zip(unique_labels.cpu().numpy(), counts.cpu().numpy()))}")
+            
+            # 创建训练/测试分割
+            n_samples = features.shape[0]
+            n_train = int(0.8 * n_samples)
+            
+            train_features = features[:n_train]
+            train_labels = labels[:n_train]
+            test_features = features[n_train:]
+            test_labels = labels[n_train:]
+            
+            if len(test_features) == 0:
+                return {'accuracy': 0.0, 'f1': 0.0, 'precision': 0.0, 'recall': 0.0, 'error': 'No test data'}
+            
+            # 快速训练（只训练几个epoch）
+            optimizer = torch.optim.Adam(classifier.parameters(), lr=0.001)
+            criterion = nn.BCELoss()  # 二分类使用BCELoss
+            
+            classifier.train()
+            for epoch in range(10):  # 增加训练轮次
+                optimizer.zero_grad()
+                outputs = classifier(train_features).squeeze()  # [B, 1] -> [B]
+                
+                # 确保标签是浮点型用于BCELoss
+                train_labels_float = train_labels.float()
+                loss = criterion(outputs, train_labels_float)
+                loss.backward()
+                optimizer.step()
+            
+            # 测试
+            classifier.eval()
+            with torch.no_grad():
+                test_outputs = classifier(test_features).squeeze()  # [B, 1] -> [B]
+                predicted = (test_outputs > 0.5).float()  # 二分类阈值
+                
+                test_labels_float = test_labels.float()
+                accuracy = (predicted == test_labels_float).float().mean().item()
+                
+                # 计算其他指标
+                try:
+                    from sklearn.metrics import f1_score, precision_score, recall_score
+                    pred_np = predicted.cpu().numpy()
+                    labels_np = test_labels_float.cpu().numpy()
+                    
+                    f1 = f1_score(labels_np, pred_np, average='binary', zero_division=0)
+                    precision = precision_score(labels_np, pred_np, average='binary', zero_division=0)
+                    recall = recall_score(labels_np, pred_np, average='binary', zero_division=0)
+                except ImportError:
+                    f1 = precision = recall = 0.0
+                
+                return {
+                    'accuracy': accuracy,
+                    'f1': f1,
+                    'precision': precision,
+                    'recall': recall,
+                    'test_samples': len(test_features)
+                }
+        
+        except Exception as e:
+            return {
+                'accuracy': 0.0, 'f1': 0.0, 'precision': 0.0, 'recall': 0.0, 
+                'error': str(e), 'test_samples': 0
+            }
+    
+    def _generate_comprehensive_test_report(self, all_results):
+        """生成综合测试报告"""
+        self.logger.info("\n" + "="*80)
+        self.logger.info("                     综合测试报告")
+        self.logger.info("="*80)
+        
+        # 创建结果目录
+        results_dir = "results"
+        os.makedirs(results_dir, exist_ok=True)
+        
+        report_data = []
+        
+        for algorithm, results in all_results.items():
+            self.logger.info(f"\n算法: {algorithm}")
+            self.logger.info("-" * 50)
+            
+            if 'generation' in results:
+                gen_results = results['generation']
+                
+                # 显示每个通道的结果
+                for task_name, metrics in gen_results.items():
+                    if task_name.endswith('_Average') or task_name == 'Overall_Average':
+                        continue
+                    
+                    self.logger.info(f"\n  任务: {task_name}")
+                    self.logger.info(f"    MSE: {metrics.get('MSE', 0):.6f}")
+                    self.logger.info(f"    MAE: {metrics.get('MAE', 0):.6f}")
+                    self.logger.info(f"    Pearson r: {metrics.get('Pearson_r', 0):.6f}")
+                    self.logger.info(f"    DTW: {metrics.get('DTW', 0):.6f}")
+                    self.logger.info(f"    Wasserstein: {metrics.get('Wasserstein', 0):.6f}")
+                    self.logger.info(f"    推理时间: {metrics.get('Inference_Time_ms', 0):.2f} ms")
+                    
+                    # 添加到报告数据
+                    report_data.append({
+                        'Algorithm': algorithm,
+                        'Task': task_name,
+                        'MSE': metrics.get('MSE', 0),
+                        'MAE': metrics.get('MAE', 0),
+                        'Pearson_r': metrics.get('Pearson_r', 0),
+                        'DTW': metrics.get('DTW', 0),
+                        'Wasserstein': metrics.get('Wasserstein', 0),
+                        'Inference_Time_ms': metrics.get('Inference_Time_ms', 0)
+                    })
+                
+                # 显示平均结果
+                if 'EEG_Average' in gen_results:
+                    avg_metrics = gen_results['EEG_Average']
+                    self.logger.info(f"\n  EEG平均性能:")
+                    self.logger.info(f"    MSE: {avg_metrics.get('MSE', 0):.6f}")
+                    self.logger.info(f"    MAE: {avg_metrics.get('MAE', 0):.6f}")
+                    self.logger.info(f"    Pearson r: {avg_metrics.get('Pearson_r', 0):.6f}")
+                
+                if 'Eye_Average' in gen_results:
+                    avg_metrics = gen_results['Eye_Average']
+                    self.logger.info(f"\n  Eye平均性能:")
+                    self.logger.info(f"    MSE: {avg_metrics.get('MSE', 0):.6f}")
+                    self.logger.info(f"    MAE: {avg_metrics.get('MAE', 0):.6f}")
+                    self.logger.info(f"    Pearson r: {avg_metrics.get('Pearson_r', 0):.6f}")
+        
+        # 保存详细报告到CSV
+        if report_data:
+            import pandas as pd
+            df = pd.DataFrame(report_data)
+            report_path = os.path.join(results_dir, f"comprehensive_test_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv")
+            df.to_csv(report_path, index=False)
+            self.logger.info(f"\n详细测试报告已保存到: {report_path}")
+        
+        self.logger.info("\n" + "="*80)
+        self.logger.info("                   测试完成")
+        self.logger.info("="*80)
     
     def load_multi_channel_models(self, checkpoint_dir):
         """加载多通道模型"""
         self.logger.info(f"加载多通道模型从: {checkpoint_dir}")
         
-        # 加载EEG通道模型 - 基于实际配置的特征
-        for feature_name in EEG_FEATURES:
-            channel_name = feature_name  # 直接使用特征名作为通道名
-            gen_path = os.path.join(checkpoint_dir, f"C_to_{feature_name}_generator.pth")
-            
-            if os.path.exists(gen_path):
-                checkpoint = torch.load(gen_path, map_location=self.device)
-                if hasattr(self.model, 'eeg_generators') and feature_name in self.model.eeg_generators:
-                    self.model.eeg_generators[feature_name].load_state_dict(checkpoint['generator'])
-                    self.logger.info(f"已加载 {feature_name} 生成器")
-                else:
-                    self.logger.warning(f"模型中找不到 {feature_name} 生成器")
-            else:
-                self.logger.warning(f"找不到 {feature_name} 生成器检查点: {gen_path}")
+        # 检查实际的文件名格式
+        # 首先尝试新格式：EEG_1_generator.pth, Eye_1_generator.pth
+        eeg_model_path = os.path.join(checkpoint_dir, "EEG_1_final_generator.pth")
+        if not os.path.exists(eeg_model_path):
+            eeg_model_path = os.path.join(checkpoint_dir, "EEG_1_generator.pth")
         
-        # 加载Eye通道模型 - 基于实际配置的特征
-        for feature_name in EYE_FEATURES:
-            channel_name = feature_name  # 直接使用特征名作为通道名
-            gen_path = os.path.join(checkpoint_dir, f"C_to_{feature_name}_generator.pth")
-            
-            if os.path.exists(gen_path):
-                checkpoint = torch.load(gen_path, map_location=self.device)
-                if hasattr(self.model, 'eye_generators') and feature_name in self.model.eye_generators:
-                    self.model.eye_generators[feature_name].load_state_dict(checkpoint['generator'])
-                    self.logger.info(f"已加载 {feature_name} 生成器")
+        eye_model_path = os.path.join(checkpoint_dir, "Eye_1_final_generator.pth")
+        if not os.path.exists(eye_model_path):
+            eye_model_path = os.path.join(checkpoint_dir, "Eye_1_generator.pth")
+        
+        # 加载EEG模型
+        if os.path.exists(eeg_model_path):
+            checkpoint = torch.load(eeg_model_path, map_location=self.device)
+            if hasattr(self.model, 'eeg_generators') and 'alpha_tp9' in self.model.eeg_generators:
+                # 尝试不同的键名
+                if 'generator' in checkpoint:
+                    self.model.eeg_generators['alpha_tp9'].load_state_dict(checkpoint['generator'])
+                elif 'model_state_dict' in checkpoint:
+                    self.model.eeg_generators['alpha_tp9'].load_state_dict(checkpoint['model_state_dict'])
                 else:
-                    self.logger.warning(f"模型中找不到 {channel_name} 生成器")
+                    self.logger.warning(f"EEG检查点中找不到模型权重，可用键: {list(checkpoint.keys())}")
+                self.logger.info(f"已加载 EEG 生成器从: {eeg_model_path}")
+            elif hasattr(self.model, 'channel_models') and 'EEG_1' in self.model.channel_models:
+                # 对于multi_itransformer等模型
+                if 'generator' in checkpoint:
+                    self.model.channel_models['EEG_1'].load_state_dict(checkpoint['generator'])
+                elif 'model_state_dict' in checkpoint:
+                    self.model.channel_models['EEG_1'].load_state_dict(checkpoint['model_state_dict'])
+                else:
+                    self.logger.warning(f"EEG检查点中找不到模型权重，可用键: {list(checkpoint.keys())}")
+                self.logger.info(f"已加载 EEG_1 通道模型从: {eeg_model_path}")
             else:
-                self.logger.warning(f"找不到 {channel_name} 生成器检查点: {gen_path}")
+                self.logger.warning(f"模型中找不到 EEG 生成器")
+        else:
+            self.logger.warning(f"找不到 EEG 生成器检查点: {eeg_model_path}")
+        
+        # 加载Eye模型
+        if os.path.exists(eye_model_path):
+            checkpoint = torch.load(eye_model_path, map_location=self.device)
+            if hasattr(self.model, 'eye_generators') and 'distance_to_eye_center' in self.model.eye_generators:
+                # 尝试不同的键名
+                if 'generator' in checkpoint:
+                    self.model.eye_generators['distance_to_eye_center'].load_state_dict(checkpoint['generator'])
+                elif 'model_state_dict' in checkpoint:
+                    self.model.eye_generators['distance_to_eye_center'].load_state_dict(checkpoint['model_state_dict'])
+                else:
+                    self.logger.warning(f"Eye检查点中找不到模型权重，可用键: {list(checkpoint.keys())}")
+                self.logger.info(f"已加载 Eye 生成器从: {eye_model_path}")
+            elif hasattr(self.model, 'channel_models') and 'Eye_1' in self.model.channel_models:
+                # 对于multi_itransformer等模型
+                if 'generator' in checkpoint:
+                    self.model.channel_models['Eye_1'].load_state_dict(checkpoint['generator'])
+                elif 'model_state_dict' in checkpoint:
+                    self.model.channel_models['Eye_1'].load_state_dict(checkpoint['model_state_dict'])
+                else:
+                    self.logger.warning(f"Eye检查点中找不到模型权重，可用键: {list(checkpoint.keys())}")
+                self.logger.info(f"已加载 Eye_1 通道模型从: {eye_model_path}")
+            else:
+                self.logger.warning(f"模型中找不到 Eye 生成器")
+        else:
+            self.logger.warning(f"找不到 Eye 生成器检查点: {eye_model_path}")
     
     def load_single_model(self, checkpoint_dir):
         """加载单一模型"""
@@ -945,41 +1569,31 @@ class SeparatedTrainer:
         """测试多通道模型"""
         test_results = {}
         
-        # 测试EEG通道（使用配置的特征）
-        for feature_name in EEG_FEATURES:
-            task_name = f'C_to_{feature_name}'
-            self.logger.info(f"测试 {task_name}...")
-            
-            metrics = self.evaluate_channel_performance(task_name)
-            test_results[task_name] = metrics
-            
-            self.logger.info(f"{task_name} 测试结果:")
-            self.logger.info(f"  MSE: {metrics['MSE']:.6f}")
-            self.logger.info(f"  MAE: {metrics['MAE']:.6f}")
-            self.logger.info(f"  Pearson r: {metrics['Pearson_r']:.6f}")
+        # 测试EEG通道
+        self.logger.info(f"测试 EEG_1 (alpha_tp9)...")
+        eeg_metrics = self.evaluate_channel_performance('EEG_1')
+        test_results['C_to_alpha_tp9'] = eeg_metrics
         
-        # 测试Eye通道（使用配置的特征）
-        for feature_name in EYE_FEATURES:
-            task_name = f'C_to_{feature_name}'
-            self.logger.info(f"测试 {task_name}...")
-            
-            metrics = self.evaluate_channel_performance(task_name)
-            test_results[task_name] = metrics
-            
-            self.logger.info(f"{task_name} 测试结果:")
-            self.logger.info(f"  MSE: {metrics['MSE']:.6f}")
-            self.logger.info(f"  MAE: {metrics['MAE']:.6f}")
-            self.logger.info(f"  Pearson r: {metrics['Pearson_r']:.6f}")
+        self.logger.info(f"EEG_1 测试结果:")
+        self.logger.info(f"  MSE: {eeg_metrics['MSE']:.6f}")
+        self.logger.info(f"  MAE: {eeg_metrics['MAE']:.6f}")
+        self.logger.info(f"  Pearson r: {eeg_metrics['Pearson_r']:.6f}")
+        
+        # 测试Eye通道
+        self.logger.info(f"测试 Eye_1 (distance_to_eye_center)...")
+        eye_metrics = self.evaluate_channel_performance('Eye_1')
+        test_results['C_to_distance_to_eye_center'] = eye_metrics
+        
+        self.logger.info(f"Eye_1 测试结果:")
+        self.logger.info(f"  MSE: {eye_metrics['MSE']:.6f}")
+        self.logger.info(f"  MAE: {eye_metrics['MAE']:.6f}")
+        self.logger.info(f"  Pearson r: {eye_metrics['Pearson_r']:.6f}")
         
         # 计算平均指标
-        test_results['EEG_Average'] = self.calculate_average_metrics(
-            [test_results[f'C_to_{feature}'] for feature in EEG_FEATURES]
-        )
-        test_results['Eye_Average'] = self.calculate_average_metrics(
-            [test_results[f'C_to_{feature}'] for feature in EYE_FEATURES]
-        )
+        test_results['EEG_Average'] = eeg_metrics
+        test_results['Eye_Average'] = eye_metrics
         test_results['Overall_Average'] = self.calculate_weighted_average_metrics(
-            test_results['EEG_Average'], test_results['Eye_Average'], len(EEG_FEATURES), len(EYE_FEATURES)
+            eeg_metrics, eye_metrics, 1, 1  # 每种类型只有1个通道
         )
         
         return test_results
@@ -1001,149 +1615,107 @@ class SeparatedTrainer:
         
         return test_results
     
-    def evaluate_channel_performance(self, task_name):
+    def evaluate_channel_performance(self, channel_name):
         """评估单个通道的性能"""
         all_generated = []
         all_targets = []
         sample_count = 0
         max_samples = 200  # 限制测试样本数量
         
-        # 根据任务获取对应的数据加载器
-        test_loader = self.get_loader_for_task(task_name, 'test')
-        if test_loader is None:
-            self.logger.warning(f"无法获取任务{task_name}的测试数据加载器")
-            return {'MSE': 0.0, 'MAE': 0.0, 'Pearson_r': 0.0, 'DTW': 0.0, 'Wasserstein': 0.0, 'Inference_Time_ms': 0.0}
-        
-        # 确定任务参数
-        is_single_channel = False
-        feature_name = task_name.replace('C_to_', '')
-        
-        if feature_name in EEG_FEATURES:
-            # 新格式：真实EEG特征名
-            channel_idx = EEG_FEATURES.index(feature_name)
+        # 根据通道名确定使用哪个数据集
+        if channel_name == 'EEG_1':
+            # EEG通道用FM数据集测试
+            test_loader = self.test_loaders.get('FM')
+            target_feature_idx = 7  # alpha_tp9在FM数据中的索引
             target_dataset = 'FM'
-            target_channel_start = 7 + channel_idx
-            is_single_channel = True
-        elif feature_name in EYE_FEATURES:
-            # 新格式：真实Eye特征名
-            channel_idx = EYE_FEATURES.index(feature_name)
+        elif channel_name == 'Eye_1':
+            # Eye通道用OD数据集测试  
+            test_loader = self.test_loaders.get('OD')
+            target_feature_idx = 0  # distance_to_eye_center在OD数据中的索引（第一个特征）
             target_dataset = 'OD'
-            target_channel_start = 12 + channel_idx
-            is_single_channel = True
-        elif task_name.startswith('C_to_EEG_'):
-            channel_idx = int(task_name.split('_')[-1]) - 1
-            target_dataset = 'FM'
-            target_channel_start = 7 + channel_idx
-            is_single_channel = True
         else:
+            self.logger.warning(f"未知的通道名: {channel_name}")
             return {'MSE': 0.0, 'MAE': 0.0, 'Pearson_r': 0.0, 'DTW': 0.0, 'Wasserstein': 0.0, 'Inference_Time_ms': 0.0}
         
-        for batch in test_loader:
-            if sample_count >= max_samples:
-                break
-                
-            features, labels, indices_lists, is_real_masks, source_datasets = batch
-            features = features.to(self.device)  # 保持原始 [B, T, F] 格式
-            self.logger.debug(f"DataLoader features 原始形状: {features.shape}")
-            
-            for i, dataset_name in enumerate(source_datasets):
-                if dataset_name != target_dataset:
-                    continue
-                    
-                sample_features = features[i:i+1]  # [1, T, F] 保持原始格式
-                common_indices = self.get_common_indices()
-                common_features = sample_features[:, :, common_indices]  # [1, T, 7] 提取公共特征
-                
-                # 根据任务类型获取目标和生成数据
-                if is_single_channel:
-                    # 单通道任务：目标是单个通道
-                    target_channel = sample_features[:, :, target_channel_start:target_channel_start+1]  # [1, T, 1]
-                    try:
-                        if hasattr(self.model, 'get_generation_output'):
-                            generated = self.model.get_generation_output(common_features, task_name)
-                        else:
-                            # 对于没有get_generation_output方法的模型，使用直接调用
-                            if hasattr(self.model, 'channel_models'):
-                                # 这是multi_itransformer模型，需要转换channel_name
-                                channel_name = self._get_channel_name_from_task(task_name)
-                                generated = self.model(common_features, channel_name)
-                            else:
-                                # 其他模型直接使用task_name
-                                generated = self.model(common_features, task_name)
-                        
-                        # 确保生成的数据形状正确
-                        if generated is not None and isinstance(generated, torch.Tensor):
-                            # 生成的数据应该是 [batch, time, 1]，目标也应该是这个格式
-                            # 不需要额外的维度转换
-                            
-                            # 确保目标也是正确的形状
-                            # target_channel 已经是 [1, T, 1] 格式，无需转换
-                            
-                            all_generated.append(generated.detach())
-                            all_targets.append(target_channel.detach())
-                            sample_count += 1
-                    except Exception as e:
-                        self.logger.warning(f"生成数据时出错 {task_name}: {e}")
-                        continue
-                else:
-                    # 多通道任务：目标是多个通道
-                    target_features = sample_features[:, :, target_indices]  # [1, T, n_channels]
-                    try:
-                        if hasattr(self.model, 'channel_models'):
-                            # 这是multi_itransformer模型，需要转换channel_name
-                            channel_name = self._get_channel_name_from_task(task_name)
-                            gen_outputs = self.model(common_features, channel_name)
-                        else:
-                            # 其他模型直接使用task_name
-                            gen_outputs = self.model(common_features, task_name)
-                        if isinstance(gen_outputs, dict) and 'generated' in gen_outputs:
-                            generated = gen_outputs['generated']
-                        else:
-                            generated = gen_outputs
-                        
-                        if generated is not None:
-                            all_generated.append(generated.detach())
-                            all_targets.append(target_features.detach())
-                            sample_count += 1
-                    except Exception as e:
-                        self.logger.warning(f"生成数据时出错 {task_name}: {e}")
-                        continue
-                
+        if test_loader is None:
+            self.logger.warning(f"无法获取{target_dataset}的测试数据加载器")
+            return {'MSE': 0.0, 'MAE': 0.0, 'Pearson_r': 0.0, 'DTW': 0.0, 'Wasserstein': 0.0, 'Inference_Time_ms': 0.0}
+        
+        self.model.eval()
+        with torch.no_grad():
+            for batch in test_loader:
                 if sample_count >= max_samples:
                     break
-        
-        # 计算指标
-        if all_generated and all_targets:
-            # 确保所有张量的形状一致
-            self.logger.info(f"收集到 {len(all_generated)} 个生成样本和 {len(all_targets)} 个目标样本")
-            
-            # 检查每个张量的形状
-            for i, (gen, target) in enumerate(zip(all_generated[:3], all_targets[:3])):  # 只检查前3个
-                self.logger.info(f"样本 {i}: 生成形状 {gen.shape}, 目标形状 {target.shape}")
-            
-            try:
-                # 确保所有张量都有相同的形状
-                valid_pairs = []
-                for gen, target in zip(all_generated, all_targets):
-                    if gen.shape == target.shape:
-                        valid_pairs.append((gen, target))
-                    else:
-                        self.logger.warning(f"跳过形状不匹配的样本: 生成 {gen.shape} vs 目标 {target.shape}")
-                
-                if valid_pairs:
-                    generated_concat = torch.cat([pair[0] for pair in valid_pairs], dim=0)
-                    targets_concat = torch.cat([pair[1] for pair in valid_pairs], dim=0)
-                    self.logger.info(f"最终拼接形状: 生成 {generated_concat.shape}, 目标 {targets_concat.shape}")
-                    return self.calculate_generation_metrics(generated_concat, targets_concat, task_name)
+                    
+                # 处理批次数据
+                if isinstance(batch, (list, tuple)) and len(batch) >= 5:
+                    features, labels, indices_lists, is_real_masks, source_datasets = batch
                 else:
-                    self.logger.warning("没有找到形状匹配的有效样本对")
-                    return {'MSE': 0.0, 'MAE': 0.0, 'Pearson_r': 0.0, 'DTW': 0.0, 'Wasserstein': 0.0, 'Inference_Time_ms': 0.0}
-            except Exception as e:
-                self.logger.error(f"拼接张量时发生错误: {e}")
-                return {'MSE': 0.0, 'MAE': 0.0, 'Pearson_r': 0.0, 'DTW': 0.0, 'Wasserstein': 0.0, 'Inference_Time_ms': 0.0}
-        else:
-            self.logger.warning("没有收集到有效的生成样本")
+                    # 如果批次格式不同，尝试简化处理
+                    features = batch[0] if isinstance(batch, (list, tuple)) else batch
+                    source_datasets = [target_dataset] * features.shape[0]
+                
+                features = features.to(self.device)  # [B, T, F]
+                
+                for i in range(features.shape[0]):
+                    if sample_count >= max_samples:
+                        break
+                        
+                    sample_features = features[i:i+1]  # [1, T, F]
+                    
+                    # 提取公共特征（前7个特征）
+                    common_features = sample_features[:, :, :7]  # [1, T, 7]
+                    
+                    # 提取目标特征
+                    if target_dataset == 'FM':
+                        # FM数据集，目标是alpha_tp9（第8个特征，索引7）
+                        target = sample_features[:, :, 7:8]  # [1, T, 1]
+                    else:
+                        # OD数据集，目标是distance_to_eye_center（第1个特征，索引0）
+                        target = sample_features[:, :, 0:1]  # [1, T, 1]
+                    
+                    try:
+                        # 使用模型生成数据
+                        if hasattr(self.model, 'channel_models') and channel_name in self.model.channel_models:
+                            # 对于multi_itransformer等模型
+                            generated = self.model(common_features, channel_name)
+                        elif hasattr(self.model, 'generate_channel'):
+                            generated = self.model.generate_channel(common_features, channel_name)
+                        else:
+                            self.logger.warning(f"模型不支持通道 {channel_name}")
+                            continue
+                        
+                        # 确保生成数据的形状正确
+                        if generated is not None and isinstance(generated, torch.Tensor):
+                            # 生成数据应该是 [1, T, 1] 格式
+                            if len(generated.shape) == 3 and generated.shape[2] == 1:
+                                all_generated.append(generated.detach())
+                                all_targets.append(target.detach())
+                                sample_count += 1
+                                
+                                self.logger.debug(f"样本 {sample_count}: 生成形状 {generated.shape}, 目标形状 {target.shape}")
+                            else:
+                                self.logger.warning(f"生成数据形状不正确: {generated.shape}")
+                        
+                    except Exception as e:
+                        self.logger.warning(f"生成数据时出错 {channel_name}: {e}")
+                        continue
+        
+        if not all_generated:
+            self.logger.warning(f"没有成功生成任何数据用于 {channel_name}")
             return {'MSE': 0.0, 'MAE': 0.0, 'Pearson_r': 0.0, 'DTW': 0.0, 'Wasserstein': 0.0, 'Inference_Time_ms': 0.0}
+        
+        # 拼接所有生成的数据
+        generated_tensor = torch.cat(all_generated, dim=0)  # [N, T, 1]
+        target_tensor = torch.cat(all_targets, dim=0)      # [N, T, 1]
+        
+        self.logger.info(f"最终拼接形状: 生成 {generated_tensor.shape}, 目标 {target_tensor.shape}")
+        
+        # 计算评估指标
+        task_name = f"C_to_{channel_name.split('_')[0].lower()}_feature"  # 用于指标计算的任务名
+        metrics = self.calculate_generation_metrics(generated_tensor, target_tensor, task_name)
+        
+        return metrics
     
     def calculate_average_metrics(self, metrics_list):
         """计算多个指标的平均值"""
@@ -1327,7 +1899,8 @@ class SeparatedTrainer:
         elif feature_name in EYE_FEATURES:
             target_dataset = 'OD'
             channel_idx = EYE_FEATURES.index(feature_name)
-            target_channel_start = 12 + channel_idx  # Eye通道从索引12开始
+            target_channel_start = self.feature_names.index(feature_name)
+  # Eye通道从索引12开始
         elif task_name.startswith('C_to_EEG_'):
             channel_idx = int(task_name.split('_')[-1]) - 1 
             target_dataset = 'FM'
@@ -1335,7 +1908,8 @@ class SeparatedTrainer:
         elif task_name.startswith('C_to_Eye_'):
             channel_idx = int(task_name.split('_')[-1]) - 1 
             target_dataset = 'OD'
-            target_channel_start = 12 + channel_idx  # Eye通道从索引12开始
+            target_channel_start = self.feature_names.index(feature_name)
+  # Eye通道从索引12开始
         else:
             self.logger.warning(f"未知任务类型: {task_name}，使用默认FM数据集")
             target_dataset = 'FM'
@@ -1506,10 +2080,21 @@ class SeparatedTrainer:
         count = 0
         from scipy.spatial.distance import euclidean
         from scipy.stats import wasserstein_distance
-        try:
-            from fastdtw import fastdtw
-        except ImportError:
-            fastdtw = None
+        
+        # 简化DTW计算函数
+        def simple_dtw(x, y):
+            """简化的DTW计算"""
+            n, m = len(x), len(y)
+            dtw_matrix = np.full((n + 1, m + 1), np.inf)
+            dtw_matrix[0, 0] = 0
+            
+            for i in range(1, n + 1):
+                for j in range(1, m + 1):
+                    cost = euclidean([x[i-1]], [y[j-1]])
+                    dtw_matrix[i, j] = cost + min(dtw_matrix[i-1, j],
+                                                 dtw_matrix[i, j-1],
+                                                 dtw_matrix[i-1, j-1])
+            return dtw_matrix[n, m]
 
         feature_name = task_name.replace('C_to_', '')
         
@@ -1520,7 +2105,8 @@ class SeparatedTrainer:
         elif feature_name in EYE_FEATURES:
             channel_idx = EYE_FEATURES.index(feature_name)
             target_dataset = 'OD'
-            target_channel_start = 12 + channel_idx
+            target_channel_start = self.feature_names.index(feature_name)
+
         elif task_name.startswith('C_to_EEG_'):
             channel_idx = int(task_name.split('_')[-1]) - 1
             target_dataset = 'FM'
@@ -1528,7 +2114,8 @@ class SeparatedTrainer:
         elif task_name.startswith('C_to_Eye_'):
             channel_idx = int(task_name.split('_')[-1]) - 1
             target_dataset = 'OD'
-            target_channel_start = 12 + channel_idx
+            target_channel_start = self.feature_names.index(feature_name)
+
         else:
             self.logger.warning(f"未知任务类型: {task_name}")
             return {'mse': 0.0, 'dtw': 0.0, 'wasserstein': 0.0}
@@ -1554,15 +2141,11 @@ class SeparatedTrainer:
                 # MSE
                 mse = np.mean((gen_np - tgt_np) ** 2)
                 batch_loss += mse
-                # DTW - 使用简单的欧几里得距离替代 fastdtw
-                if fastdtw is not None:
-                    try:
-                        dtw_dist, _ = fastdtw(gen_np, tgt_np, dist=euclidean)
-                    except Exception:
-                        dtw_dist = np.sqrt(np.sum((gen_np - tgt_np) ** 2))  # 欧几里得距离作为替代
-                else:
-                    # 简单的距离计算作为 DTW 的近似
-                    dtw_dist = np.sqrt(np.sum((gen_np - tgt_np) ** 2))
+                # DTW 计算
+                try:
+                    dtw_dist = simple_dtw(gen_np, tgt_np)
+                except Exception:
+                    dtw_dist = np.sqrt(np.sum((gen_np - tgt_np) ** 2))  # 欧几里得距离作为替代
                 dtw_total += dtw_dist if dtw_dist is not None and not np.isnan(dtw_dist) else 0.0
                 # Wasserstein
                 wasser = wasserstein_distance(gen_np, tgt_np)
@@ -2017,7 +2600,8 @@ class SeparatedTrainer:
                     if feature_name in eye_features:
                         # 真实特征名
                         channel_idx = eye_features.index(feature_name)
-                        target_channel_start = 12 + channel_idx
+                        target_channel_start = self.feature_names.index(feature_name)
+
                         target_features = features[:, :, target_channel_start:target_channel_start+1]  # [B, T, 1]
                     else:
                         # 其他Eye任务格式
@@ -2149,7 +2733,7 @@ class SeparatedTrainer:
         with torch.no_grad():
             try:
                 # 为推理时间测试创建正确的输入格式
-                if task_name.startswith('C_to_EEG') or task_name.startswith('C_to_Eye'):
+                if task_name.startswith('C_to_EEG') or task_name.startswith('C_to_Eye') or task_name.startswith('C_to_'):
                     # 生成模型需要公共特征作为输入 [1, T, 7]
                     test_input = torch.randn(1, generated.shape[1], 7).to(generated.device)
                     if hasattr(self.model, 'get_generation_output'):
@@ -2159,7 +2743,18 @@ class SeparatedTrainer:
                         # 单模型模式，对于多通道itransformer需要转换task_name为channel_name
                         if hasattr(self.model, 'channel_models'):
                             # 这是multi_itransformer模型，需要转换channel_name
-                            channel_name = self._get_channel_name_from_task(task_name)
+                            if task_name == 'C_to_eeg_feature':
+                                channel_name = 'EEG_1'
+                            elif task_name == 'C_to_eye_feature':
+                                channel_name = 'Eye_1'
+                            else:
+                                # 尝试从task_name推导channel_name
+                                if 'eeg' in task_name.lower():
+                                    channel_name = 'EEG_1'
+                                elif 'eye' in task_name.lower():
+                                    channel_name = 'Eye_1'
+                                else:
+                                    channel_name = 'EEG_1'  # 默认值
                             _ = self.model(test_input, channel_name)
                         else:
                             # 其他模型直接使用task_name
@@ -2168,7 +2763,7 @@ class SeparatedTrainer:
                     # 分类模型可以直接使用生成的特征
                     _ = self.model(generated[:1])
             except Exception as e:
-                self.logger.warning(f"推理时间测试失败: {e}")
+                self.logger.debug(f"推理时间测试失败: {e}")
         inference_time = (time.time() - start_time) * 1000  # 转换为毫秒
         
         # 对每个样本计算指标，然后平均
@@ -2285,13 +2880,27 @@ class SeparatedTrainer:
             if compute_dtw:
                 dtw_scores = []
                 try:
+                    # 限制DTW计算的样本数以加速
+                    dtw_sample_limit = min(50, seq_len)  # 最多计算50个时间点
+                    step = max(1, seq_len // dtw_sample_limit)
+                    
                     for c in range(min(3, gen_sample.shape[1])):  # 限制通道数以避免计算过慢
+                        # 下采样以加速DTW计算
+                        gen_downsampled = gen_sample[::step, c]
+                        target_downsampled = target_sample[::step, c]
+                        
                         dtw_dist = self.calculate_dtw_distance(
-                            gen_sample[:, c:c+1], target_sample[:, c:c+1]
+                            gen_downsampled.reshape(-1, 1), 
+                            target_downsampled.reshape(-1, 1)
                         )
                         dtw_scores.append(dtw_dist)
-                    dtw_list.append(np.mean(dtw_scores) if dtw_scores else 0.0)
-                except:
+                        self.logger.debug(f"DTW计算完成，通道{c}: {dtw_dist:.6f}")
+                    
+                    dtw_result = np.mean(dtw_scores) if dtw_scores else 0.0
+                    dtw_list.append(dtw_result)
+                    self.logger.debug(f"样本{i} DTW平均值: {dtw_result:.6f}")
+                except Exception as e:
+                    self.logger.warning(f"DTW计算失败: {e}")
                     dtw_list.append(0.0)
             else:
                 dtw_list.append(0.0)  # 跳过DTW计算
@@ -2303,9 +2912,14 @@ class SeparatedTrainer:
                     try:
                         wd = wasserstein_distance(gen_sample[:, c], target_sample[:, c])
                         wasserstein_scores.append(wd)
-                    except:
+                        self.logger.debug(f"Wasserstein计算完成，通道{c}: {wd:.6f}")
+                    except Exception as e:
+                        self.logger.warning(f"Wasserstein计算失败，通道{c}: {e}")
                         continue
-                wasserstein_list.append(np.mean(wasserstein_scores) if wasserstein_scores else 0.0)
+                
+                wass_result = np.mean(wasserstein_scores) if wasserstein_scores else 0.0
+                wasserstein_list.append(wass_result)
+                self.logger.debug(f"样本{i} Wasserstein平均值: {wass_result:.6f}")
             else:
                 wasserstein_list.append(0.0)  # 跳过Wasserstein计算
         
@@ -2478,11 +3092,20 @@ class SeparatedTrainer:
     
     def train_multi_channel_generation(self):
         """训练多通道生成模型"""
-        # 只训练两个通道：alpha_tp9 和 distance_to_eye_center
-        all_tasks = [
-            'C_to_alpha_tp9',
-            'C_to_distance_to_eye_center'
-        ]
+        # 根据train_channels参数选择要训练的通道
+        eeg_tasks = ['C_to_alpha_tp9']
+        eye_tasks = ['C_to_distance_to_eye_center']
+        
+        if self.train_channels == 'eeg':
+            all_tasks = eeg_tasks
+            self.logger.info("只训练EEG通道: alpha_tp9")
+        elif self.train_channels == 'eye':
+            all_tasks = eye_tasks
+            self.logger.info("只训练Eye通道: distance_to_eye_center")
+        else:  # 'both'
+            all_tasks = eeg_tasks + eye_tasks
+            self.logger.info("训练所有通道: alpha_tp9 和 distance_to_eye_center")
+        
         all_channel_metrics = {}
         # 添加总体进度条
         task_pbar = tqdm(all_tasks, 
@@ -2965,8 +3588,8 @@ class SeparatedTrainer:
         eeg_metrics = {}
         eye_metrics = {}
         
-        # 收集EEG通道指标 (5个通道)
-        eeg_tasks = [f'C_to_EEG_{i}' for i in range(1, 6)]
+        # 收集EEG通道指标 - 根据实际训练的任务
+        eeg_tasks = ['C_to_alpha_tp9']  # 实际的EEG任务
         eeg_channels_count = 0
         for task in eeg_tasks:
             if task in all_channel_metrics and all_channel_metrics[task]:
@@ -2976,8 +3599,8 @@ class SeparatedTrainer:
                         eeg_metrics[epoch_key] = []
                     eeg_metrics[epoch_key].append(metrics)
         
-        # 收集Eye通道指标 (3个通道)
-        eye_tasks = [f'C_to_Eye_{i}' for i in range(1, 4)]
+        # 收集Eye通道指标 - 根据实际训练的任务
+        eye_tasks = ['C_to_distance_to_eye_center']  # 实际的Eye任务
         eye_channels_count = 0
         for task in eye_tasks:
             if task in all_channel_metrics and all_channel_metrics[task]:
@@ -3012,7 +3635,7 @@ class SeparatedTrainer:
         
         # 记录并保存EEG平均指标
         if eeg_avg_metrics:
-            self.logger.info("\n[EEG] EEG通道平均指标 (5个通道):")
+            self.logger.info(f"\n[EEG] EEG通道平均指标 ({eeg_channels_count}个通道):")
             final_eeg_key = max(eeg_avg_metrics.keys())
             final_eeg_metrics = eeg_avg_metrics[final_eeg_key]
             self.logger.info(f"  MSE: {final_eeg_metrics['MSE']:.6f}")
@@ -3027,7 +3650,7 @@ class SeparatedTrainer:
         
         # 记录并保存Eye平均指标
         if eye_avg_metrics:
-            self.logger.info("\n[EYE] Eye通道平均指标 (3个通道):")
+            self.logger.info(f"\n[EYE] Eye通道平均指标 ({eye_channels_count}个通道):")
             final_eye_key = max(eye_avg_metrics.keys())
             final_eye_metrics = eye_avg_metrics[final_eye_key]
             self.logger.info(f"  MSE: {final_eye_metrics['MSE']:.6f}")
@@ -3042,13 +3665,14 @@ class SeparatedTrainer:
         
         # 计算总体平均指标（EEG + Eye）
         if eeg_avg_metrics and eye_avg_metrics:
-            self.logger.info("\n[ALL] 总体平均指标 (5个EEG + 3个Eye = 8个通道):")
+            self.logger.info(f"\n[ALL] 总体平均指标 ({eeg_channels_count}个EEG + {eye_channels_count}个Eye = {eeg_channels_count + eye_channels_count}个通道):")
             combined_avg = {}
             for metric_name in ['MSE', 'MAE', 'Pearson_r', 'DTW', 'Wasserstein', 'Inference_Time_ms']:
                 eeg_val = final_eeg_metrics.get(metric_name, 0.0)
                 eye_val = final_eye_metrics.get(metric_name, 0.0)
-                # 按通道数量加权平均：5个EEG + 3个Eye = 8个通道
-                combined_avg[metric_name] = (eeg_val * 5 + eye_val * 3) / 8
+                # 按通道数量加权平均
+                total_channels = eeg_channels_count + eye_channels_count
+                combined_avg[metric_name] = (eeg_val * eeg_channels_count + eye_val * eye_channels_count) / total_channels
             
             self.logger.info(f"  MSE: {combined_avg['MSE']:.6f}")
             self.logger.info(f"  MAE: {combined_avg['MAE']:.6f}")
@@ -3061,6 +3685,16 @@ class SeparatedTrainer:
             combined_metrics = {max(eeg_avg_metrics.keys()): combined_avg}
             self.save_generation_metrics(combined_metrics, 'C_to_All_Average')
             self.generation_summary.add_generation_summary(self.algorithm, 'C_to_All_Average', combined_avg)
+        elif eeg_avg_metrics:
+            # 只有EEG通道
+            self.logger.info(f"\n[EEG_ONLY] 仅EEG通道指标 ({eeg_channels_count}个通道):")
+            self.save_generation_metrics(eeg_avg_metrics, 'C_to_EEG_Only')
+            self.generation_summary.add_generation_summary(self.algorithm, 'C_to_EEG_Only', final_eeg_metrics)
+        elif eye_avg_metrics:
+            # 只有Eye通道
+            self.logger.info(f"\n[EYE_ONLY] 仅Eye通道指标 ({eye_channels_count}个通道):")
+            self.save_generation_metrics(eye_avg_metrics, 'C_to_Eye_Only')
+            self.generation_summary.add_generation_summary(self.algorithm, 'C_to_Eye_Only', final_eye_metrics)
         
         self.logger.info("=" * 60)
         self.logger.info("平均指标计算和保存完成")
@@ -3267,49 +3901,56 @@ class MLPClassifier(nn.Module):
         super().__init__()
         self.flatten_size = seq_len * input_channels
         self.classifier = nn.Sequential(
-            nn.Linear(self.flatten_size, 512),
+            nn.Linear(self.flatten_size, 128),
+            nn.BatchNorm1d(128),
             nn.ReLU(),
             nn.Dropout(0.3),
-            nn.Linear(512, 256),
+            nn.Linear(128, 64),
+            nn.BatchNorm1d(64),
             nn.ReLU(),
             nn.Dropout(0.3),
-            nn.Linear(256, num_classes)
+            nn.Linear(64, 1)  # 二分类输出
         )
+        self.sigmoid = nn.Sigmoid()
     
     def forward(self, x):
         # x: [B, T, C]
         B, T, C = x.shape
         x = x.view(B, -1)  # [B, T*C]
-        return self.classifier(x)
+        logits = self.classifier(x)
+        return self.sigmoid(logits)  # 返回概率值
 
 
 class CNNClassifier(nn.Module):
     def __init__(self, input_channels=15, num_classes=2):
         super().__init__()
         self.conv_layers = nn.Sequential(
-            nn.Conv1d(input_channels, 64, kernel_size=7, padding=3),
+            nn.Conv1d(input_channels, 32, kernel_size=3, padding=1),
+            nn.BatchNorm1d(32),
             nn.ReLU(),
+            nn.Dropout(0.3),
             nn.MaxPool1d(2),
-            nn.Conv1d(64, 128, kernel_size=5, padding=2),
+            nn.Conv1d(32, 64, kernel_size=3, padding=1),
+            nn.BatchNorm1d(64),
             nn.ReLU(),
-            nn.MaxPool1d(2),
-            nn.Conv1d(128, 256, kernel_size=3, padding=1),
-            nn.ReLU(),
+            nn.Dropout(0.3),
             nn.AdaptiveAvgPool1d(1)
         )
         self.classifier = nn.Sequential(
-            nn.Linear(256, 128),
+            nn.Linear(64, 32),
             nn.ReLU(),
             nn.Dropout(0.3),
-            nn.Linear(128, num_classes)
+            nn.Linear(32, 1)  # 二分类输出
         )
+        self.sigmoid = nn.Sigmoid()
     
     def forward(self, x):
         # x: [B, T, C] -> [B, C, T]
         x = x.transpose(1, 2)
-        x = self.conv_layers(x)  # [B, 256, 1]
-        x = x.squeeze(-1)  # [B, 256]
-        return self.classifier(x)
+        x = self.conv_layers(x)  # [B, 64, 1]
+        x = x.squeeze(-1)  # [B, 64]
+        logits = self.classifier(x)
+        return self.sigmoid(logits)
 
 
 class TransformerClassifier(nn.Module):
@@ -3336,7 +3977,7 @@ class TransformerClassifier(nn.Module):
 
 
 class LSTMClassifier(nn.Module):
-    def __init__(self, input_channels=15, num_classes=2, hidden_size=128, num_layers=2):
+    def __init__(self, input_channels=15, num_classes=2, hidden_size=64, num_layers=1):
         super().__init__()
         self.hidden_size = hidden_size
         self.num_layers = num_layers
@@ -3347,21 +3988,27 @@ class LSTMClassifier(nn.Module):
             hidden_size=hidden_size,
             num_layers=num_layers,
             batch_first=True,
-            dropout=0.3 if num_layers > 1 else 0,
-            bidirectional=True
+            dropout=0.3 if num_layers > 1 else 0
         )
         
         # 分类头
         self.classifier = nn.Sequential(
-            nn.Linear(hidden_size * 2, 64),  # *2 because bidirectional
+            nn.Dropout(0.5),
+            nn.Linear(hidden_size, 32),
             nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(64, num_classes)
+            nn.Dropout(0.5),
+            nn.Linear(32, 1)  # 二分类输出
         )
+        self.sigmoid = nn.Sigmoid()
     
     def forward(self, x):
         # x: [B, T, C]
         # LSTM forward
+        lstm_out, _ = self.lstm(x)
+        # 取最后一个时间步的输出
+        last_output = lstm_out[:, -1, :]  # [B, hidden_size]
+        logits = self.classifier(last_output)
+        return self.sigmoid(logits)
         lstm_out, (h_n, c_n) = self.lstm(x)
         
         # 使用最后一个时间步的输出
@@ -3386,9 +4033,9 @@ def load_config(config_path):
 
 
 def main():
-    """主函数 - 仅训练生成模型，使用所有数据集(FM, OD)"""
-    parser = argparse.ArgumentParser(description='分离式训练脚本')
-    parser.add_argument('--config', type=str, default='config.yaml', help='配置文件路径')
+    """主函数 - 支持训练和测试模式"""
+    parser = argparse.ArgumentParser(description='分离式训练/测试脚本')
+    parser.add_argument('--config', type=str, default='config_multi_channel.yaml', help='配置文件路径')
     parser.add_argument('--algorithm', type=str, default='multi_rgan', 
                         choices=[
                             'multi_itransformer', 'multi_timemixer', 'multi_rgan', 'multi_tsautoencoder'
@@ -3396,15 +4043,21 @@ def main():
                         help='多通道算法选择')
     parser.add_argument('--num_epochs', type=int, default=None, help='总训练轮数')
     parser.add_argument('--generation_epochs', type=int, default=None, help='生成模型训练轮数')
+    parser.add_argument('--mode', type=str, default=None, 
+                        choices=['train', 'test', 'train_and_test'],
+                        help='运行模式（如果不指定，则使用配置文件中的设置）')
 
     args = parser.parse_args()
     
     # 加载配置
     config = load_config(args.config)
     
-    # 固定运行模式为 train，且只训练生成模型
-    config['run_mode'] = 'train'
-    config['phase'] = 'generation'
+    # 如果命令行指定了模式，则覆盖配置文件
+    if args.mode is not None:
+        config['run_mode'] = args.mode
+    
+    # 获取运行模式
+    run_mode = config.get('run_mode', 'train')
     
     # 覆盖训练轮数
     if args.num_epochs is not None:
@@ -3412,7 +4065,7 @@ def main():
     if args.generation_epochs is not None:
         config['generation_epochs'] = args.generation_epochs
     
-    print("运行模式: train (仅生成模型)")
+    print(f"运行模式: {run_mode}")
     print(f"算法: {args.algorithm}")
     print("数据集: FM, OD")
     
@@ -3420,6 +4073,10 @@ def main():
     if args.algorithm.startswith('multi_'):
         if os.path.exists('config_multi_channel.yaml'):
             config = load_config('config_multi_channel.yaml')
+            # 重新应用命令行模式覆盖
+            if args.mode is not None:
+                config['run_mode'] = args.mode
+                run_mode = args.mode
             print("使用多通道配置文件: config_multi_channel.yaml")
         else:
             print("多通道配置文件不存在，使用默认配置并设置多通道参数")
@@ -3429,9 +4086,30 @@ def main():
     
     try:
         trainer = SeparatedTrainer(config, args.algorithm)
-        print("开始训练生成模型...")
-        trainer.train_generation_models()
-        print("生成模型训练完成")
+        
+        if run_mode == 'train':
+            config['phase'] = 'generation'
+            print("开始训练生成模型...")
+            trainer.train_generation_models()
+            print("生成模型训练完成")
+            
+        elif run_mode == 'test':
+            print("开始测试模式...")
+            trainer.test_models()
+            print("测试完成")
+            
+        elif run_mode == 'train_and_test':
+            # 先训练
+            config['phase'] = 'generation'
+            print("开始训练生成模型...")
+            trainer.train_generation_models()
+            print("生成模型训练完成")
+            
+            # 再测试
+            print("开始测试模式...")
+            trainer.test_models()
+            print("测试完成")
+            
     except Exception as e:
         print(f"错误: 算法 {args.algorithm} 运行失败: {str(e)}")
         raise

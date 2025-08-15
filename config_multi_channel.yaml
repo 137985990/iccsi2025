@@ -3,12 +3,12 @@
 
 # ===== 运行模式配置 =====
 # 可选模式: "train" 或 "test" 或 "train_and_test"
-run_mode: "train_and_test"  # 训练完成后自动进行测试评估
+run_mode: "test"  # 测试已训练的模型
 
 # 测试模式配置
 test_config:
   # 要测试的算法 (留空则测试所有已训练的算法)
-  test_algorithms: ["multi_rgan"]  # 测试刚训练完的算法
+  test_algorithms: ["multi_itransformer", "multi_timemixer", "multi_rgan", "multi_tsautoencoder"]  # 测试所有训练完的算法
   # 模型检查点路径
   checkpoint_dir: "checkpoints"
   # 是否生成测试报告
@@ -24,6 +24,13 @@ test_config:
 algorithms_to_run: [
   "multi_itransformer", "multi_timemixer", "multi_rgan", "multi_tsautoencoder"
 ]
+
+# ===== 训练通道选择配置 =====
+# 选择要训练的通道类型: "eeg", "eye", "both"
+# eeg: 只训练 alpha_tp9 通道
+# eye: 只训练 distance_to_eye_center 通道  
+# both: 训练两个通道（默认）
+train_channels: "eeg"
 
 # ===== 数据集配置 =====
 # 数据集模态配置（用于数据加载器）
@@ -178,18 +185,18 @@ multi_rgan:
   generator_ensemble: true
   
   # GAN训练参数
-  generator_lr: 0.0002
-  discriminator_lr: 0.0002
-  beta1: 0.5
+  generator_lr: 0.0004
+  discriminator_lr: 0.0001
+  beta1: 0.0
   beta2: 0.999
   
   # 训练策略
-  d_steps: 1
+  d_steps: 5
   g_steps: 1
   
   # 损失权重
   adversarial_weight: 1.0
-  reconstruction_weight: 10.0
+  reconstruction_weight: 0.1
   diversity_weight: 0.1  # 多样性损失权重
 
 # ===== 训练配置 =====

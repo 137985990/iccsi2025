@@ -222,6 +222,20 @@ class MultiChannelRGANModel(BaseTimeSeriesModel):
         result = self._forward_generation(x, task_name)
         return result['generated']
     
+    def get_classification_features(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        获取分类任务的特征
+        
+        Args:
+            x: 输入张量 [batch, seq_len, channels]
+            
+        Returns:
+            分类特征张量 [batch, seq_len, channels]
+        """
+        # RGAN模型直接返回输入特征用于分类
+        # 在实际分类时，会通过enhance_features_for_classification方法使用生成的特征
+        return x
+    
     
     def _forward_generation(self, x, task_name):
         """生成模式的前向传播"""

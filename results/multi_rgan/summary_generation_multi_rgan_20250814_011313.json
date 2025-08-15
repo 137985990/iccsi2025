@@ -1,0 +1,61 @@
+{
+  "summary_type": "generation",
+  "algorithm": "multi_rgan",
+  "timestamp": "20250814_011313",
+  "results": {
+    "multi_rgan": {
+      "distance_to_eye_center": {
+        "epoch_99": {
+          "metrics": {
+            "MSE": 0.9999913600241316,
+            "MAE": 0.6528314831077882,
+            "Pearson_r": 0.0,
+            "DTW": 0.0,
+            "Wasserstein": 0.0,
+            "Inference_Time_ms": 0.0
+          },
+          "timestamp": "20250814_163233"
+        }
+      },
+      "C_to_distance_to_eye_center": {
+        "final_metrics": {
+          "MSE": 0.9999913600241316,
+          "MAE": 0.6528314831077882,
+          "Pearson_r": 0.0,
+          "DTW": 0.0,
+          "Wasserstein": 0.0,
+          "Inference_Time_ms": 0.0
+        },
+        "timestamp": "20250814_163233"
+      },
+      "C_to_Eye_Average": {
+        "final_metrics": {
+          "MSE": 0.9999913600241316,
+          "MAE": 0.6528314831077882,
+          "Pearson_r": 0.0,
+          "DTW": 0.0,
+          "Wasserstein": 0.0,
+          "Inference_Time_ms": 0.0
+        },
+        "timestamp": "20250814_163233"
+      },
+      "C_to_Eye_Only": {
+        "final_metrics": {
+          "MSE": 0.9999913600241316,
+          "MAE": 0.6528314831077882,
+          "Pearson_r": 0.0,
+          "DTW": 0.0,
+          "Wasserstein": 0.0,
+          "Inference_Time_ms": 0.0
+        },
+        "timestamp": "20250814_163233"
+      }
+    }
+  },
+  "metadata": {
+    "total_algorithms": 0,
+    "completed_algorithms": 0,
+    "total_datasets": 0,
+    "start_time": "20250814_011313"
+  }
+}
